@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"hash/fnv"
 	"sync"
 	"time"
 
@@ -31,6 +32,37 @@ type EventWatcher struct {
 	metricsStore        *metrics.Store
 	dynamicClient       *dynamic.DynamicClient
 	clientset           *kubernetes.Clientset
+
+	// preFilter, when set, drops an event before its involved object is looked
+	// up: the lookup is the expensive part of handling an event, so an event no
+	// route will accept should not pay for it.
+	preFilter func(*corev1.Event) bool
+	// lookupWorkers is how many events are looked up and handed on at once.
+	// The informer delivers events one at a time, and a lookup is an API round
+	// trip: done inline, the informer falls behind as soon as events arrive
+	// faster than one round trip each, and events age past maxEventAgeSeconds
+	// in its queue. 0 or 1 handles them inline.
+	lookupWorkers int
+	workers       []chan *corev1.Event
+	workersWg     sync.WaitGroup
+}
+
+// lookupQueueSize is how many events wait for each lookup worker. A full
+// queue blocks the informer, which is the backpressure we want: events then
+// age in the informer, where maxEventAgeSeconds is applied, not in memory.
+const lookupQueueSize = 1024
+
+// SetPreFilter sets a check run before an event's involved object is looked
+// up; an event it rejects is dropped. Call before Start.
+func (e *EventWatcher) SetPreFilter(fn func(*corev1.Event) bool) {
+	e.preFilter = fn
+}
+
+// SetLookupWorkers sets how many events are looked up concurrently. Events of
+// the same involved object always go to the same worker, so they keep their
+// order. Call before Start.
+func (e *EventWatcher) SetLookupWorkers(n int) {
+	e.lookupWorkers = n
 }
 
 func NewEventWatcher(config *rest.Config, namespace string, MaxEventAgeSeconds int64, metricsStore *metrics.Store, fn EventHandler, omitLookup bool, cacheSize int, fieldSelector string) *EventWatcher {
@@ -120,6 +152,30 @@ func (e *EventWatcher) onEvent(event *corev1.Event) {
 	if e.isEventDiscarded(event) {
 		return
 	}
+	if e.preFilter != nil && !e.preFilter(event) {
+		return
+	}
+	if len(e.workers) == 0 {
+		e.process(event)
+		return
+	}
+	e.workers[e.shardOf(event)] <- event
+}
+
+// shardOf picks the worker of an event from its involved object, so the
+// events of one object are handled in the order they came.
+func (e *EventWatcher) shardOf(event *corev1.Event) int {
+	key := string(event.InvolvedObject.UID)
+	if key == "" {
+		key = event.InvolvedObject.Namespace + "/" + event.InvolvedObject.Kind + "/" + event.InvolvedObject.Name
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	return int(h.Sum32() % uint32(len(e.workers)))
+}
+
+// process looks the event's involved object up and hands the event on.
+func (e *EventWatcher) process(event *corev1.Event) {
 
 	log.Debug().
 		Str("msg", event.Message).
@@ -164,6 +220,7 @@ func (e *EventWatcher) OnDelete(obj interface{}) {
 }
 
 func (e *EventWatcher) Start() {
+	e.startWorkers()
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -171,9 +228,39 @@ func (e *EventWatcher) Start() {
 	}()
 }
 
+// startWorkers starts the lookup workers, when more than one is configured.
+func (e *EventWatcher) startWorkers() {
+	if e.lookupWorkers > 1 {
+		e.workers = make([]chan *corev1.Event, e.lookupWorkers)
+		for i := range e.workers {
+			queue := make(chan *corev1.Event, lookupQueueSize)
+			e.workers[i] = queue
+			e.workersWg.Add(1)
+			go func() {
+				defer e.workersWg.Done()
+				for event := range queue {
+					e.process(event)
+				}
+			}()
+		}
+	}
+}
+
+// stopWorkers lets the workers finish the events they hold, then stops them.
+// No event may be sent to them any more.
+func (e *EventWatcher) stopWorkers() {
+	for _, queue := range e.workers {
+		close(queue)
+	}
+	e.workersWg.Wait()
+	e.workers = nil
+}
+
 func (e *EventWatcher) Stop() {
 	close(e.stopper)
 	e.wg.Wait()
+	// The informer has stopped: no more events.
+	e.stopWorkers()
 }
 
 func (e *EventWatcher) setStartUpTime(time time.Time) {

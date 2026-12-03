@@ -46,9 +46,16 @@ func NewEngine(config *Config, registry ReceiverRegistry) *Engine {
 	}
 }
 
+// AcceptsReason reports whether an event with this reason passes the reason
+// allowlist. The watcher checks it before looking the event's object up, so
+// an event that would be dropped here does not cost an API call.
+func (e *Engine) AcceptsReason(reason string) bool {
+	return e.ReasonAllowlist == nil || e.ReasonAllowlist.MatchString(reason)
+}
+
 // OnEvent does not care whether event is add or update. Prior filtering should be done in the controller/watcher
 func (e *Engine) OnEvent(event *kube.EnhancedEvent) {
-	if e.ReasonAllowlist != nil && !e.ReasonAllowlist.MatchString(event.Reason) {
+	if !e.AcceptsReason(event.Reason) {
 		log.Debug().Str("reason", event.Reason).Msg("event dropped by reasonAllowlist")
 		return
 	}
