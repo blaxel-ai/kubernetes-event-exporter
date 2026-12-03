@@ -14,6 +14,8 @@ import (
 
 const (
 	DefaultCacheSize = 1024
+	// DefaultLookupWorkers is how many events are looked up concurrently.
+	DefaultLookupWorkers = 16
 	// DefaultFieldSelector is applied when Config.FieldSelector is empty.
 	// These sources/reasons are by far the noisiest on real clusters and
 	// are filtered out server-side by default. Users that genuinely want
@@ -46,6 +48,10 @@ type Config struct {
 	MetricsNamePrefix  string                    `yaml:"metricsNamePrefix,omitempty"`
 	OmitLookup         bool                      `yaml:"omitLookup,omitempty"`
 	CacheSize          int                       `yaml:"cacheSize,omitempty"`
+	// LookupWorkers is how many events have their involved object looked up
+	// concurrently. Defaults to DefaultLookupWorkers; 1 looks events up one at
+	// a time on the informer, as before.
+	LookupWorkers int `yaml:"lookupWorkers,omitempty"`
 	// FieldSelector is passed verbatim to the Events informer ListOptions, so the
 	// apiserver filters events server-side and the exporter never receives them.
 	// Example: "source!=persistentvolume-controller,source!=attachdetach-controller".
@@ -62,6 +68,11 @@ func (c *Config) SetDefaults() {
 	if c.CacheSize == 0 {
 		c.CacheSize = DefaultCacheSize
 		log.Debug().Msg("setting config.cacheSize=1024 (default)")
+	}
+
+	if c.LookupWorkers == 0 {
+		c.LookupWorkers = DefaultLookupWorkers
+		log.Debug().Msg(fmt.Sprintf("setting config.lookupWorkers=%d (default)", DefaultLookupWorkers))
 	}
 
 	if c.FieldSelector == "" {

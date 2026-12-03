@@ -14,6 +14,7 @@ import (
 	"github.com/blaxel-ai/kubernetes-event-exporter/pkg/setup"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	corev1 "k8s.io/api/core/v1"
 )
 
 var (
@@ -92,6 +93,8 @@ func main() {
 	}
 
 	w := kube.NewEventWatcher(kubecfg, cfg.Namespace, cfg.MaxEventAgeSeconds, metricsStore, onEvent, cfg.OmitLookup, cfg.CacheSize, cfg.FieldSelector)
+	w.SetPreFilter(func(event *corev1.Event) bool { return engine.AcceptsReason(event.Reason) })
+	w.SetLookupWorkers(cfg.LookupWorkers)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
