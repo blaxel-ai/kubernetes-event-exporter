@@ -1,6 +1,8 @@
 package kube
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -178,4 +180,52 @@ func TestGetObjectMetadataRefreshesDiscoveryForEachNewKind(t *testing.T) {
 		assert.True(t, meta.IsNoMatchError(err))
 	}
 	assert.Equal(t, 2, mapper.resets, "a kind refreshed just before does not hold back another")
+}
+
+// installingMapper learns the Widget kind on its first Reset, like a
+// discovery-backed mapper after a CRD is installed.
+type installingMapper struct {
+	*countingMapper
+	mu sync.Mutex
+}
+
+func (m *installingMapper) Reset() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.resets == 0 {
+		time.Sleep(20 * time.Millisecond) // a refresh takes a while
+		m.Add(schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}, meta.RESTScopeNamespace)
+	}
+	m.resets++
+}
+
+func (m *installingMapper) RESTMapping(gk schema.GroupKind, versions ...string) (*meta.RESTMapping, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.countingMapper.RESTMapping(gk, versions...)
+}
+
+func TestGetObjectMetadataConcurrentMissesAllSeeTheRefresh(t *testing.T) {
+	provider, base, _ := newTestProvider(t)
+	mapper := &installingMapper{countingMapper: base}
+	provider.newMapper = func(discovery.DiscoveryInterface) restMapper { return mapper }
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	store := metrics.NewMetricsStore("test_concurrent_misses_")
+	defer metrics.DestroyMetricsStore(store)
+
+	var wg sync.WaitGroup
+	var noMatch atomic.Int64
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ref := &corev1.ObjectReference{APIVersion: "example.com/v1", Kind: "Widget", Namespace: "ns", Name: "w", UID: "uid-w"}
+			if _, err := provider.GetObjectMetadata(ref, nil, client, store); meta.IsNoMatchError(err) {
+				noMatch.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, int64(0), noMatch.Load(), "a lookup throttled by another's refresh still sees it")
+	assert.Equal(t, 1, mapper.resets)
 }

@@ -117,30 +117,33 @@ func (o *ObjectMetadataCache) restMapping(gk schema.GroupKind, version string, c
 		o.mapper = o.newMapper(client)
 	})
 	mapping, err := o.mapper.RESTMapping(gk, version)
-	if meta.IsNoMatchError(err) && o.claimReset(gk.WithVersion(version)) {
+	if meta.IsNoMatchError(err) {
 		// A kind installed after the discovery was read: read it once more.
-		// The mapper does not do it itself once its cache is filled.
-		o.mapper.Reset()
+		// The mapper does not do it itself once its cache is filled. Every
+		// caller retries, not only the one that refreshed: refreshFor waits
+		// for a refresh in progress, so the others see the new discovery.
+		o.refreshFor(gk.WithVersion(version))
 		mapping, err = o.mapper.RESTMapping(gk, version)
 	}
 	return mapping, err
 }
 
-// claimReset reports whether discovery may be refreshed now for an unknown
-// kind, and if so records that it is: at most once per
-// minDiscoveryResetInterval for each kind.
-func (o *ObjectMetadataCache) claimReset(gvk schema.GroupVersionKind) bool {
+// refreshFor refreshes discovery for an unknown kind, at most once per
+// minDiscoveryResetInterval for each kind. The refresh runs under the lock,
+// so a caller that finds it throttled returns only once the refresh it was
+// throttled by is done.
+func (o *ObjectMetadataCache) refreshFor(gvk schema.GroupVersionKind) {
 	o.resetMu.Lock()
 	defer o.resetMu.Unlock()
 	now := o.now()
 	if last, ok := o.lastReset[gvk]; ok && now.Sub(last) < minDiscoveryResetInterval {
-		return false
+		return
 	}
 	if o.lastReset == nil {
 		o.lastReset = map[schema.GroupVersionKind]time.Time{}
 	}
 	o.lastReset[gvk] = now
-	return true
+	o.mapper.Reset()
 }
 
 // isObjectNotFound reports whether the API server said the object itself does
