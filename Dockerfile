@@ -1,5 +1,8 @@
 # syntax=docker/dockerfile:1.7
-FROM golang:1.27.3 AS builder
+# The build stage runs on the build machine's own platform and cross-compiles
+# for the target: compiling under emulation (arm64 on an amd64 runner, or
+# amd64 on an Apple Silicon Mac) is many times slower, and can crash Go.
+FROM --platform=$BUILDPLATFORM golang:1.27.3 AS builder
 
 ENV PKG github.com/blaxel-ai/kubernetes-event-exporter/pkg
 
@@ -11,8 +14,10 @@ RUN go mod download
 COPY . .
 
 ARG VERSION
+ARG TARGETOS
+ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux GO11MODULE=on go build -ldflags="-s -w -X ${PKG}/version.Version=${VERSION}" -o /main .
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags="-s -w -X ${PKG}/version.Version=${VERSION}" -o /main .
 
 FROM gcr.io/distroless/static:nonroot
 COPY --from=builder --chown=nonroot:nonroot /main /kubernetes-event-exporter
