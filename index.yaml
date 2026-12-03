@@ -3,7 +3,7 @@ entries:
   kubernetes-event-exporter:
   - apiVersion: v2
     appVersion: 1.0.4
-    created: "2026-11-25T00:39:17.435148452Z"
+    created: "2026-12-03T02:56:04.644331846Z"
     description: A Helm chart for Kubernetes Event Exporter
     digest: f4f11d4ac728ca1d0ff496a524cff57efd337810ce179f3491e8bebfb2efdc99
     home: https://github.com/blaxel-ai/kubernetes-event-exporter
@@ -25,7 +25,7 @@ entries:
     version: 1.0.4
   - apiVersion: v2
     appVersion: 1.0.3
-    created: "2026-11-25T00:39:17.434369781Z"
+    created: "2026-12-03T02:56:04.642400184Z"
     description: A Helm chart for Kubernetes Event Exporter
     digest: 2c8d453c9247ca943ac7e0cd26a5d5748d03941b4f85dec8ea0fe3ae8c93cbb1
     home: https://github.com/blaxel-ai/kubernetes-event-exporter
@@ -47,7 +47,7 @@ entries:
     version: 1.0.3
   - apiVersion: v2
     appVersion: 1.0.2
-    created: "2026-11-25T00:39:17.433594345Z"
+    created: "2026-12-03T02:56:04.641443526Z"
     description: A Helm chart for Kubernetes Event Exporter
     digest: 4752ff19c2e3a54e9f735027c358b7dc5917ee54f267686817a981dd84cd335f
     home: https://github.com/blaxel-ai/kubernetes-event-exporter
@@ -69,7 +69,7 @@ entries:
     version: 1.0.2
   - apiVersion: v2
     appVersion: 1.0.1
-    created: "2026-11-25T00:39:17.432770589Z"
+    created: "2026-12-03T02:56:04.640508958Z"
     description: A Helm chart for Kubernetes Event Exporter
     digest: e8d893befe1a3ff6f8439829218920855334e2e1823b2baa1d094d379c521342
     home: https://github.com/blaxel-ai/kubernetes-event-exporter
@@ -89,6 +89,28 @@ entries:
     urls:
     - https://blaxel-ai.github.io/kubernetes-event-exporter/kubernetes-event-exporter-1.0.1.tgz
     version: 1.0.1
+  - apiVersion: v2
+    appVersion: latest
+    created: "2026-12-03T02:56:04.639718653Z"
+    description: A Helm chart for Kubernetes Event Exporter
+    digest: e58d687c8ad9b3cc0f22f450f5ba26ac9bdb367df0acfe7c85bad60d05201be7
+    home: https://github.com/blaxel-ai/kubernetes-event-exporter
+    keywords:
+    - kubernetes
+    - events
+    - monitoring
+    - eventbridge
+    - exporter
+    maintainers:
+    - email: support@blaxel.ai
+      name: Blaxel AI
+    name: kubernetes-event-exporter
+    sources:
+    - https://github.com/blaxel-ai/kubernetes-event-exporter
+    type: application
+    urls:
+    - https://blaxel-ai.github.io/kubernetes-event-exporter/kubernetes-event-exporter-0.1.0-ffbb481.tgz
+    version: 0.1.0-ffbb481
   - apiVersion: v2
     appVersion: latest
     created: "2025-07-15T01:44:11.476473478Z"
@@ -575,7 +597,7 @@ entries:
     version: 0.1.0-6bc451e
   - apiVersion: v2
     appVersion: latest
-    created: "2026-11-25T00:39:17.431032519Z"
+    created: "2026-12-03T02:56:04.638812719Z"
     description: A Helm chart for Kubernetes Event Exporter
     digest: 2daeee143b975576e9403455e81619d10f3606f27e684fab0991e730b3161806
     home: https://github.com/blaxel-ai/kubernetes-event-exporter
@@ -597,7 +619,7 @@ entries:
     version: 0.1.0-6a9476d
   - apiVersion: v2
     appVersion: latest
-    created: "2026-11-25T00:39:17.430034479Z"
+    created: "2026-12-03T02:56:04.637936332Z"
     description: A Helm chart for Kubernetes Event Exporter
     digest: 650bc07b3ecb87742754a356cd6599620c55cb3eea83cfbfc62c20cc653a9e74
     home: https://github.com/blaxel-ai/kubernetes-event-exporter
@@ -619,7 +641,7 @@ entries:
     version: 0.1.0-64951fd
   - apiVersion: v2
     appVersion: latest
-    created: "2026-11-25T00:39:17.428546808Z"
+    created: "2026-12-03T02:56:04.637136638Z"
     description: A Helm chart for Kubernetes Event Exporter
     digest: 38f865f1c504a3a161065332982726995aa650efcef86f7f07f4b157c2b46a8e
     home: https://github.com/blaxel-ai/kubernetes-event-exporter
@@ -641,7 +663,7 @@ entries:
     version: 0.1.0-33dc2c1
   - apiVersion: v2
     appVersion: latest
-    created: "2026-11-25T00:39:17.426948629Z"
+    created: "2026-12-03T02:56:04.636292731Z"
     description: A Helm chart for Kubernetes Event Exporter
     digest: 1fb0457de505d2a9ddcbd7a647f418ca6a27a0cd66bede1cb49a6533c934949b
     home: https://github.com/blaxel-ai/kubernetes-event-exporter
@@ -661,4 +683,4 @@ entries:
     urls:
     - https://blaxel-ai.github.io/kubernetes-event-exporter/kubernetes-event-exporter-0.1.0-0c2c480.tgz
     version: 0.1.0-0c2c480
-generated: "2026-11-25T00:39:17.42573144Z"
+generated: "2026-12-03T02:56:04.63516456Z"
