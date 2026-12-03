@@ -3,6 +3,7 @@ package kube
 import (
 	"hash/fnv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/blaxel-ai/kubernetes-event-exporter/pkg/metrics"
@@ -45,12 +46,25 @@ type EventWatcher struct {
 	lookupWorkers int
 	workers       []chan *corev1.Event
 	workersWg     sync.WaitGroup
+	// abandon is closed when the drain time on Stop is up: the workers then
+	// drop what they still hold instead of looking it up.
+	abandon chan struct{}
+	dropped atomic.Int64
+	// drainTimeout is how long Stop lets the workers look up what they hold.
+	// Defaults to lookupDrainTimeout.
+	drainTimeout time.Duration
 }
 
 // lookupQueueSize is how many events wait for each lookup worker. A full
 // queue blocks the informer, which is the backpressure we want: events then
 // age in the informer, where maxEventAgeSeconds is applied, not in memory.
 const lookupQueueSize = 1024
+
+// lookupDrainTimeout bounds how long Stop waits for the lookup workers to get
+// through their queues. A full backlog is thousands of API round trips: past
+// this, the rest is dropped so the sinks still get to send what they hold
+// before the pod is killed.
+const lookupDrainTimeout = 5 * time.Second
 
 // SetPreFilter sets a check run before an event's involved object is looked
 // up; an event it rejects is dropped. Call before Start.
@@ -231,6 +245,7 @@ func (e *EventWatcher) Start() {
 // startWorkers starts the lookup workers, when more than one is configured.
 func (e *EventWatcher) startWorkers() {
 	if e.lookupWorkers > 1 {
+		e.abandon = make(chan struct{})
 		e.workers = make([]chan *corev1.Event, e.lookupWorkers)
 		for i := range e.workers {
 			queue := make(chan *corev1.Event, lookupQueueSize)
@@ -239,6 +254,17 @@ func (e *EventWatcher) startWorkers() {
 			go func() {
 				defer e.workersWg.Done()
 				for event := range queue {
+					select {
+					case <-e.abandon:
+						e.dropped.Add(1)
+						continue
+					default:
+					}
+					// The event may have waited in the queue: check its age
+					// again, as onEvent did when it was queued.
+					if e.isEventDiscarded(event) {
+						continue
+					}
 					e.process(event)
 				}
 			}()
@@ -246,13 +272,36 @@ func (e *EventWatcher) startWorkers() {
 	}
 }
 
-// stopWorkers lets the workers finish the events they hold, then stops them.
-// No event may be sent to them any more.
+// stopWorkers lets the workers finish the events they hold, for up to the
+// drain timeout, then drops the rest and stops them. No event may be sent to
+// them any more.
 func (e *EventWatcher) stopWorkers() {
+	if len(e.workers) == 0 {
+		return
+	}
 	for _, queue := range e.workers {
 		close(queue)
 	}
-	e.workersWg.Wait()
+	done := make(chan struct{})
+	go func() {
+		e.workersWg.Wait()
+		close(done)
+	}()
+	timeout := e.drainTimeout
+	if timeout <= 0 {
+		timeout = lookupDrainTimeout
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		close(e.abandon)
+		<-done
+	}
+	if n := e.dropped.Load(); n > 0 {
+		log.Warn().Int64("events", n).Msg("Events dropped on shutdown before their lookup")
+	}
 	e.workers = nil
 }
 

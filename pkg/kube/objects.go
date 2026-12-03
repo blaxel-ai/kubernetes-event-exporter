@@ -2,8 +2,10 @@ package kube
 
 import (
 	"context"
+	stderrors "errors"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/blaxel-ai/kubernetes-event-exporter/pkg/metrics"
 	lru "github.com/hashicorp/golang-lru"
@@ -36,6 +38,12 @@ type restMapper interface {
 // only a UID.
 const minNotFoundCacheSize = 16384
 
+// minDiscoveryResetInterval is the least time between two discovery refreshes.
+// A kind discovery does not know (an aggregated API that is down, a CRD
+// version no longer served) would otherwise refetch the whole discovery for
+// every one of its events, from every lookup worker at once.
+const minDiscoveryResetInterval = 30 * time.Second
+
 type ObjectMetadataCache struct {
 	cache *lru.ARCCache
 	// notFound remembers the UIDs of objects the API server said are gone. A
@@ -48,6 +56,11 @@ type ObjectMetadataCache struct {
 	mapper     restMapper
 	// newMapper builds the mapper from the discovery client. Swapped in tests.
 	newMapper func(discovery.DiscoveryInterface) restMapper
+
+	resetMu   sync.Mutex
+	lastReset time.Time
+	// now is the clock. Swapped in tests.
+	now func() time.Time
 }
 
 var _ ObjectMetadataProvider = &ObjectMetadataCache{}
@@ -73,6 +86,7 @@ func NewObjectMetadataProvider(size int) ObjectMetadataProvider {
 		cache:     cache,
 		notFound:  notFound,
 		newMapper: newDiscoveryMapper,
+		now:       time.Now,
 	}
 
 	return o
@@ -94,12 +108,49 @@ func (o *ObjectMetadataCache) restMapping(gk schema.GroupKind, version string, c
 		o.mapper = o.newMapper(client)
 	})
 	mapping, err := o.mapper.RESTMapping(gk, version)
-	if meta.IsNoMatchError(err) {
+	if meta.IsNoMatchError(err) && o.claimReset() {
 		// A kind installed after the discovery was read: read it once more.
+		// The mapper does not do it itself once its cache is filled.
 		o.mapper.Reset()
 		mapping, err = o.mapper.RESTMapping(gk, version)
 	}
 	return mapping, err
+}
+
+// claimReset reports whether discovery may be refreshed now, and if so
+// records that it is: at most once per minDiscoveryResetInterval.
+func (o *ObjectMetadataCache) claimReset() bool {
+	o.resetMu.Lock()
+	defer o.resetMu.Unlock()
+	now := o.now()
+	if !o.lastReset.IsZero() && now.Sub(o.lastReset) < minDiscoveryResetInterval {
+		return false
+	}
+	o.lastReset = now
+	return true
+}
+
+// isObjectNotFound reports whether the API server said the object itself does
+// not exist. A 404 for a missing endpoint (a resource version no longer
+// served, an aggregated API that is gone) carries no Status from the server:
+// client-go marks it as an unexpected response. It says nothing about the
+// object, which may well be live, so it must not be remembered by UID.
+func isObjectNotFound(err error) bool {
+	if !errors.IsNotFound(err) {
+		return false
+	}
+	var status errors.APIStatus
+	if !stderrors.As(err, &status) {
+		return false
+	}
+	if details := status.Status().Details; details != nil {
+		for _, cause := range details.Causes {
+			if cause.Type == metav1.CauseTypeUnexpectedServerResponse {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (o *ObjectMetadataCache) GetObjectMetadata(reference *v1.ObjectReference, clientset *kubernetes.Clientset, dynClient dynamic.Interface, metricsStore *metrics.Store) (ObjectMetadata, error) {
@@ -143,7 +194,7 @@ func (o *ObjectMetadataCache) GetObjectMetadata(reference *v1.ObjectReference, c
 	metricsStore.KubeApiReadRequests.Inc()
 
 	if err != nil {
-		if errors.IsNotFound(err) && reference.UID != "" {
+		if reference.UID != "" && isObjectNotFound(err) {
 			o.notFound.Add(reference.UID, struct{}{})
 		}
 		return ObjectMetadata{}, err
