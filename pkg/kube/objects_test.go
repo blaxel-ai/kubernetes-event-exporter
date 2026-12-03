@@ -165,3 +165,17 @@ func TestGetObjectMetadataThrottlesDiscoveryRefreshes(t *testing.T) {
 	_, _ = provider.GetObjectMetadata(ref, nil, client, store)
 	assert.Equal(t, 2, mapper.resets)
 }
+
+func TestGetObjectMetadataRefreshesDiscoveryForEachNewKind(t *testing.T) {
+	provider, mapper, _ := newTestProvider(t)
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	store := metrics.NewMetricsStore("test_reset_per_kind_")
+	defer metrics.DestroyMetricsStore(store)
+
+	for _, kind := range []string{"Widget", "Gadget"} {
+		ref := &corev1.ObjectReference{APIVersion: "example.com/v1", Kind: kind, Namespace: "ns", Name: "w", UID: k8stypes.UID("uid-" + kind)}
+		_, err := provider.GetObjectMetadata(ref, nil, client, store)
+		assert.True(t, meta.IsNoMatchError(err))
+	}
+	assert.Equal(t, 2, mapper.resets, "a kind refreshed just before does not hold back another")
+}

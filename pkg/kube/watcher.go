@@ -63,7 +63,8 @@ const lookupQueueSize = 1024
 // lookupDrainTimeout bounds how long Stop waits for the lookup workers to get
 // through their queues. A full backlog is thousands of API round trips: past
 // this, the rest is dropped so the sinks still get to send what they hold
-// before the pod is killed.
+// before the pod is killed. A lookup already running when the time is up is
+// bounded by lookupTimeout, so Stop returns within the two.
 const lookupDrainTimeout = 5 * time.Second
 
 // SetPreFilter sets a check run before an event's involved object is looked

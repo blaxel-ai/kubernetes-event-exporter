@@ -38,11 +38,18 @@ type restMapper interface {
 // only a UID.
 const minNotFoundCacheSize = 16384
 
-// minDiscoveryResetInterval is the least time between two discovery refreshes.
-// A kind discovery does not know (an aggregated API that is down, a CRD
-// version no longer served) would otherwise refetch the whole discovery for
-// every one of its events, from every lookup worker at once.
+// minDiscoveryResetInterval is the least time between two discovery refreshes
+// for the same unknown kind. A kind discovery does not know (an aggregated API
+// that is down, a CRD version no longer served) would otherwise refetch the
+// whole discovery for every one of its events, from every lookup worker at
+// once. It is per kind, so a newly installed kind is never held back by
+// another kind refreshed just before.
 const minDiscoveryResetInterval = 30 * time.Second
+
+// lookupTimeout bounds one GET of an involved object. A stalled request would
+// otherwise hold its lookup worker, and on shutdown keep the sinks from
+// flushing before the pod is killed.
+const lookupTimeout = 5 * time.Second
 
 type ObjectMetadataCache struct {
 	cache *lru.ARCCache
@@ -57,8 +64,10 @@ type ObjectMetadataCache struct {
 	// newMapper builds the mapper from the discovery client. Swapped in tests.
 	newMapper func(discovery.DiscoveryInterface) restMapper
 
-	resetMu   sync.Mutex
-	lastReset time.Time
+	resetMu sync.Mutex
+	// lastReset is when discovery was last refreshed for each unknown kind.
+	// It holds only kinds discovery did not know, so it stays small.
+	lastReset map[schema.GroupVersionKind]time.Time
 	// now is the clock. Swapped in tests.
 	now func() time.Time
 }
@@ -108,7 +117,7 @@ func (o *ObjectMetadataCache) restMapping(gk schema.GroupKind, version string, c
 		o.mapper = o.newMapper(client)
 	})
 	mapping, err := o.mapper.RESTMapping(gk, version)
-	if meta.IsNoMatchError(err) && o.claimReset() {
+	if meta.IsNoMatchError(err) && o.claimReset(gk.WithVersion(version)) {
 		// A kind installed after the discovery was read: read it once more.
 		// The mapper does not do it itself once its cache is filled.
 		o.mapper.Reset()
@@ -117,16 +126,20 @@ func (o *ObjectMetadataCache) restMapping(gk schema.GroupKind, version string, c
 	return mapping, err
 }
 
-// claimReset reports whether discovery may be refreshed now, and if so
-// records that it is: at most once per minDiscoveryResetInterval.
-func (o *ObjectMetadataCache) claimReset() bool {
+// claimReset reports whether discovery may be refreshed now for an unknown
+// kind, and if so records that it is: at most once per
+// minDiscoveryResetInterval for each kind.
+func (o *ObjectMetadataCache) claimReset(gvk schema.GroupVersionKind) bool {
 	o.resetMu.Lock()
 	defer o.resetMu.Unlock()
 	now := o.now()
-	if !o.lastReset.IsZero() && now.Sub(o.lastReset) < minDiscoveryResetInterval {
+	if last, ok := o.lastReset[gvk]; ok && now.Sub(last) < minDiscoveryResetInterval {
 		return false
 	}
-	o.lastReset = now
+	if o.lastReset == nil {
+		o.lastReset = map[schema.GroupVersionKind]time.Time{}
+	}
+	o.lastReset[gvk] = now
 	return true
 }
 
@@ -186,10 +199,12 @@ func (o *ObjectMetadataCache) GetObjectMetadata(reference *v1.ObjectReference, c
 		}
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), lookupTimeout)
 	item, err := dynClient.
 		Resource(mapping.Resource).
 		Namespace(reference.Namespace).
-		Get(context.Background(), reference.Name, metav1.GetOptions{})
+		Get(ctx, reference.Name, metav1.GetOptions{})
+	cancel()
 
 	metricsStore.KubeApiReadRequests.Inc()
 
